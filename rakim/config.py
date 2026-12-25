@@ -1,5 +1,6 @@
 import re
 from datetime import time
+from pathlib import Path
 from typing import Annotated
 
 from pydantic import Field, SecretStr, field_validator
@@ -69,6 +70,11 @@ class Settings(BaseSettings):
     @property
     def bump_regex(self) -> re.Pattern[str]:
         return re.compile(self.bump_success_pattern, re.IGNORECASE)
+
+    @property
+    def announcements_path(self) -> Path:
+        """La cola de anuncios vive junto al estado, en el mismo volumen."""
+        return Path(self.state_path).parent / "announcements"
 
     @property
     def topic_times(self) -> list[time]:

@@ -12,6 +12,7 @@ PERMISSION_NAMES = {
     "view_channel": "ver el canal",
     "send_messages": "enviar mensajes",
     "embed_links": "insertar enlaces",
+    "attach_files": "adjuntar archivos",
 }
 
 

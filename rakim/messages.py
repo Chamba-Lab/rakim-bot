@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 import discord
 
+from .announcements import Announcement
 from .config import Settings
 from .health import Check
 from .invites import InviteInfo
@@ -206,6 +207,53 @@ def manual_welcome_result(
 
 def manual_welcome_failed() -> str:
     return "No pude enviar el saludo. Revisa mis permisos con `/estado`."
+
+
+def announcement_scheduled(item: Announcement, now: bool) -> str:
+    if now:
+        return f"Listo, sale en <#{item.channel_id}> en unos segundos."
+    due = int(item.due_at)
+    return (
+        f"Listo, sale en <#{item.channel_id}> <t:{due}:R> (<t:{due}:f>, en tu hora).\n"
+        f"Para cancelarlo: `/anuncio cancelar {item.id}`"
+    )
+
+
+def announcement_rejected(problem: str) -> str:
+    return f"No lo programé: {problem}."
+
+
+def announcement_list(items: list[Announcement]) -> str:
+    """Los pendientes, con el comienzo de cada texto. Muestra los diez más próximos."""
+    if not items:
+        return "No hay anuncios pendientes."
+    lines = []
+    for a in items[:10]:
+        start = " ".join(a.text.split())
+        start = start if len(start) <= 80 else start[:79] + "…"
+        extra = " · con adjunto" if a.file_name else ""
+        lines.append(
+            f"`{a.id}` · <t:{int(a.due_at)}:f> · <#{a.channel_id}>{extra}\n{start}"
+        )
+    if len(items) > 10:
+        lines.append(f"Y {len(items) - 10} más.")
+    return "\n".join(lines)
+
+
+def announcement_cancelled(done: bool) -> str:
+    return "Cancelado." if done else "No hay un anuncio pendiente con ese código."
+
+
+def announcement_failed(item: Announcement, late: bool) -> discord.Embed:
+    reason = (
+        "Estuve apagado y su hora pasó hace más de una hora."
+        if late
+        else "Falló el envío. Revisa mis permisos en ese canal."
+    )
+    embed = discord.Embed(title="Un anuncio no salió", description=item.text, color=RED)
+    embed.add_field(name="Canal", value=f"<#{item.channel_id}>")
+    embed.add_field(name="Motivo", value=reason)
+    return embed
 
 
 def roulette_unknown(presets: list[Preset]) -> str:

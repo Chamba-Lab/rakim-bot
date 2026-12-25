@@ -7,6 +7,7 @@ import discord
 from discord.ext import commands
 
 from . import messages
+from .announcements import AnnouncementQueue
 from .bump import BumpReminder
 from .config import Settings
 from .invites import InviteInfo
@@ -28,6 +29,7 @@ EVENTS = [
     "daily_topic",
     "greet",
     "profile",
+    "announcements",
     "command_error",
 ]
 
@@ -53,6 +55,7 @@ class RakimBot(commands.Bot):
         )
         self.settings = settings
         self.state = State(settings.state_path)
+        self.announcements = AnnouncementQueue(settings.announcements_path)
         self.bump = BumpReminder(
             self.state, settings.bump_cooldown_minutes * 60, self.remind_bump
         )
