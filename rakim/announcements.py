@@ -31,6 +31,17 @@ class Announcement:
     text: str
     due_at: float
     file_name: str | None = None
+    # El rol que se notifica. El ID del propio servidor es el rol @everyone (así lo trata
+    # Discord), y no hace falta otro campo para ese caso.
+    mention_id: int | None = None
+
+    def content(self, guild_id: int) -> str:
+        """El mensaje tal como se publica, con la mención delante."""
+        if self.mention_id is None:
+            return self.text
+        everyone = self.mention_id == guild_id
+        mention = "@everyone" if everyone else f"<@&{self.mention_id}>"
+        return f"{mention} {self.text}".strip()
 
 
 def parse_when(text: str, now: datetime) -> datetime:
@@ -69,15 +80,19 @@ class AnnouncementQueue:
         due_at: float,
         file_name: str | None = None,
         data: bytes = b"",
+        mention_id: int | None = None,
     ) -> Announcement:
         text = text.strip()
         if not text and not file_name:
             raise ValueError("hace falta un texto o un adjunto")
-        if len(text) > MAX_TEXT:
-            raise ValueError(f"el texto pasa de {MAX_TEXT} caracteres")
         if file_name and not data:
             raise ValueError("el adjunto está vacío")
-        item = Announcement(secrets.token_hex(3), channel_id, text, due_at, file_name)
+        item = Announcement(
+            secrets.token_hex(3), channel_id, text, due_at, file_name, mention_id
+        )
+        # La mención también cuenta para el límite.
+        if len(item.content(guild_id=0)) > MAX_TEXT:
+            raise ValueError(f"el texto y la mención pasan de {MAX_TEXT} caracteres")
         self.folder.mkdir(parents=True, exist_ok=True)
         # El adjunto primero y el JSON al final, con un cambio de nombre: el bot nunca ve
         # un anuncio a medio escribir.

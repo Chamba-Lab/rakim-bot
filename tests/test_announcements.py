@@ -9,8 +9,9 @@ from rakim import messages
 from rakim.announce import run
 from rakim.announcements import MAX_DELAY, AnnouncementQueue, parse_when
 from rakim.daily_topic import LIMA
-from rakim.events.announcements import publish_due
+from rakim.events.announcements import channel_problem, publish_due
 
+GUILD = 50
 NOW = datetime(2026, 12, 24, 20, 0, tzinfo=LIMA)
 
 
@@ -22,7 +23,7 @@ def queue(tmp_path):
 class FakeBot:
     def __init__(self, queue, fail_in=None):
         self.announcements = queue
-        self.settings = SimpleNamespace(log_channel_id=99)
+        self.settings = SimpleNamespace(log_channel_id=99, guild_id=GUILD)
         self.fail_in = fail_in
         self.sent = []
 
@@ -83,7 +84,9 @@ def test_publishes_once_and_only_when_due(queue):
     bot = FakeBot(queue)
     asyncio.run(publish_due(bot, 101))
     asyncio.run(publish_due(bot, 102))
-    assert bot.sent == [(1, {"content": "ahora", "file": ("v.mp4", b"video")})]
+    [(channel, sent)] = bot.sent
+    assert (channel, sent["content"]) == (1, "ahora")
+    assert sent["file"] == ("v.mp4", b"video")
     assert queue.pending() == [later]
     assert not list(queue.folder.glob("*.bin"))
 
@@ -109,16 +112,16 @@ def test_a_failed_send_is_reported_and_does_not_stop_the_others(queue):
 def test_console_adds_lists_and_cancels(queue, monkeypatch, capsys):
     stdin = SimpleNamespace(buffer=io.BytesIO(b"video"))
     monkeypatch.setattr("sys.stdin", stdin)
-    run(queue, ["add", "--channel", "7", "--file-name", "v.mp4", "¡Hola! 🎄"])
+    run(queue, GUILD, ["add", "--channel", "7", "--file-name", "v.mp4", "¡Hola! 🎄"])
     [item] = queue.pending()
     assert (item.channel_id, item.text) == (7, "¡Hola! 🎄")
     assert queue.attachment(item).read_bytes() == b"video"
-    run(queue, ["list"])
+    run(queue, GUILD, ["list"])
     assert "¡Hola! 🎄" in capsys.readouterr().out
-    run(queue, ["cancel", item.id])
+    run(queue, GUILD, ["cancel", item.id])
     assert queue.pending() == []
     with pytest.raises(SystemExit):
-        run(queue, ["cancel", item.id])
+        run(queue, GUILD, ["cancel", item.id])
 
 
 def test_the_list_fits_in_a_discord_message(queue):
@@ -127,3 +130,46 @@ def test_the_list_fits_in_a_discord_message(queue):
     text = messages.announcement_list(queue.pending())
     assert len(text) <= 2000
     assert "Y 20 más" in text
+
+
+@pytest.mark.parametrize(
+    ("mention", "content", "allowed"),
+    [
+        (None, "hola @everyone", {"parse": []}),
+        (7, "<@&7> hola @everyone", {"parse": [], "roles": [7]}),
+        (GUILD, "@everyone hola @everyone", {"parse": ["everyone"]}),
+    ],
+)
+def test_notifies_only_the_chosen_role(queue, mention, content, allowed):
+    queue.add(1, "hola @everyone", 100, mention_id=mention)
+    bot = FakeBot(queue)
+    asyncio.run(publish_due(bot, 101))
+    [(_, sent)] = bot.sent
+    assert sent["content"] == content
+    result = sent["allowed_mentions"].to_dict()
+    assert result["parse"] == allowed["parse"]
+    assert result.get("roles", []) == allowed.get("roles", [])
+
+
+def test_the_mention_counts_towards_the_length_limit(queue):
+    queue.add(1, "x" * 2000, 100)
+    with pytest.raises(ValueError):
+        queue.add(1, "x" * 2000, 100, mention_id=7)
+
+
+def test_console_accepts_everyone_or_a_role(queue):
+    run(queue, GUILD, ["add", "--channel", "7", "--mention", "everyone", "a"])
+    run(queue, GUILD, ["add", "--channel", "7", "--mention", "8", "b"])
+    assert {a.text: a.mention_id for a in queue.pending()} == {"a": GUILD, "b": 8}
+
+
+def test_warns_when_the_role_would_not_be_notified():
+    perms = SimpleNamespace(view_channel=True, send_messages=True, attach_files=True)
+    guild = SimpleNamespace(me=None, filesize_limit=10)
+    channel = SimpleNamespace(guild=guild, permissions_for=lambda me: perms)
+    role = SimpleNamespace(mentionable=False)
+    perms.mention_everyone = False
+    assert "Mencionar @everyone" in channel_problem(channel, None, role)
+    assert channel_problem(channel, None, None) is None
+    perms.mention_everyone = True
+    assert channel_problem(channel, None, role) is None

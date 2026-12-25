@@ -1,5 +1,6 @@
 import logging
 from datetime import UTC, datetime
+from typing import Any
 
 import discord
 from discord import app_commands
@@ -27,16 +28,18 @@ async def setup(bot: RakimBot) -> None:
         canal="Dónde se publica",
         hora="Hora de Lima: 00:00 o 2026-12-31 18:00. Vacío: ahora",
         adjunto="Un video o una imagen (opcional)",
+        mencion="A quién notificar: un rol o @everyone (opcional)",
     )
     async def crear(
         interaction: discord.Interaction,
         canal: discord.TextChannel,
         hora: str = "",
         adjunto: discord.Attachment | None = None,
+        mencion: discord.Role | None = None,
     ) -> None:
         if not await allowed(bot, interaction):
             return
-        problem = channel_problem(canal, adjunto)
+        problem = channel_problem(canal, adjunto, mencion)
         try:
             parse_when(hora, datetime.now(UTC))
         except ValueError as e:
@@ -46,7 +49,9 @@ async def setup(bot: RakimBot) -> None:
                 messages.announcement_rejected(problem), ephemeral=True
             )
             return
-        await interaction.response.send_modal(TextModal(bot, canal, hora, adjunto))
+        await interaction.response.send_modal(
+            TextModal(bot, canal, hora, adjunto, mencion)
+        )
 
     @group.command(name="pendientes", description="Los anuncios que faltan por salir")
     async def pendientes(interaction: discord.Interaction) -> None:
@@ -96,12 +101,14 @@ class TextModal(discord.ui.Modal, title="Anuncio"):
         channel: discord.TextChannel,
         when: str,
         attachment: discord.Attachment | None,
+        mention: discord.Role | None,
     ):
         super().__init__()
         self.bot = bot
         self.channel = channel
         self.when = when
         self.attachment = attachment
+        self.mention = mention
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         # Descargar un video puede pasar de los 3 s que da Discord para responder.
@@ -116,6 +123,7 @@ class TextModal(discord.ui.Modal, title="Anuncio"):
                 due,
                 file.filename if file else None,
                 await file.read() if file else b"",
+                self.mention.id if self.mention else None,
             )
         except ValueError as e:
             await interaction.followup.send(
@@ -152,7 +160,9 @@ async def allowed(bot: RakimBot, interaction: discord.Interaction) -> bool:
 
 
 def channel_problem(
-    channel: discord.TextChannel, attachment: discord.Attachment | None
+    channel: discord.TextChannel,
+    attachment: discord.Attachment | None,
+    mention: discord.Role | None,
 ) -> str | None:
     """Lo que impediría publicar, para saberlo al programar y no a la hora de salir."""
     perms = channel.permissions_for(channel.guild.me)
@@ -162,6 +172,12 @@ def channel_problem(
     missing = [PERMISSION_NAMES[p] for p in needed if not getattr(perms, p)]
     if missing:
         return f"en ese canal me falta {', '.join(missing)}"
+    # Sin esto el anuncio sale igual, pero la mención no notifica a nadie.
+    if mention and not (mention.mentionable or perms.mention_everyone):
+        return (
+            "ahí no puedo notificar a ese rol: me falta «Mencionar @everyone, @here y "
+            "todos los roles»"
+        )
     if attachment and attachment.size > channel.guild.filesize_limit:
         limit = channel.guild.filesize_limit // 1024**2
         return f"el adjunto pasa de {limit} MB, el límite del servidor"
@@ -189,12 +205,23 @@ async def publish_due(bot: RakimBot, now: float) -> None:
 
 
 async def send(bot: RakimBot, item: Announcement) -> None:
-    # Sin menciones: el bot no las permite por defecto.
+    guild_id = bot.settings.guild_id
+    mention = item.mention_id
+    # Solo se notifica lo elegido al programar. Una mención escrita dentro del texto no
+    # notifica, salvo que sea la misma.
+    allowed = discord.AllowedMentions(
+        everyone=mention == guild_id,
+        roles=[discord.Object(mention)] if mention and mention != guild_id else False,
+        users=False,
+    )
+    kwargs: dict[str, Any] = {
+        "content": item.content(guild_id),
+        "allowed_mentions": allowed,
+    }
     if item.file_name:
-        file = discord.File(bot.announcements.attachment(item), item.file_name)
-        await bot.send(item.channel_id, content=item.text, file=file)
-    else:
-        await bot.send(item.channel_id, content=item.text)
+        path = bot.announcements.attachment(item)
+        kwargs["file"] = discord.File(path, item.file_name)
+    await bot.send(item.channel_id, **kwargs)
 
 
 async def report_failure(bot: RakimBot, item: Announcement, late: bool) -> None:
