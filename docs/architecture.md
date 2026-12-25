@@ -15,6 +15,7 @@ Discord gateway ── RakimBot (bot.py) ── events/
                                          ├─ daily_topic    → el tema del día en general y `/tema` (daily_topic.py) ── state.py
                                          ├─ greet          → `/saludar`: el saludo a mano (welcome.py)
                                          ├─ profile        → `/perfil`: la tarjeta de miembro (profile.py)
+                                         ├─ announcements  → `/anuncio` y la cola de anuncios (announcements.py)
                                          ├─ command_error  → registra los fallos de comandos
                                          └─ message        → detecta el bump (bump.py) ── state.py
                                                             y el mensaje nativo de entrada (welcome.py)
@@ -45,6 +46,8 @@ Se invita con `permissions=19488`:
 | Enviar mensajes    | Saludar, registrar y recordar                                                            |
 | Insertar enlaces   | Los embeds del log                                                                       |
 | Gestionar servidor | Leer las invitaciones y sus usos (no hay otra forma). Sensible: solo para el rol de Rakim |
+
+**Adjuntar archivos** solo hace falta en los canales donde se publiquen anuncios con adjunto (`/anuncio`); no va en `19488`.
 
 **Mencionar @everyone, @here y todos los roles**, solo como permiso del canal general y solo si el tema del día menciona un rol (`DAILY_TOPIC_ROLE_ID`): Discord no tiene un permiso para mencionar un rol concreto. No va en `19488` ni a nivel de servidor. El código igual limita cada envío con `AllowedMentions` al rol configurado, así que nunca sale un `@everyone`.
 
@@ -113,6 +116,21 @@ Es pública, en cualquier canal y para cualquiera, con un enfriamiento de 30 s p
 - Con `DAILY_TOPIC_TIMES` vacío la función está apagada. Una hora o un grupo mal escritos hacen fallar el arranque, como el resto de la configuración.
 - La comprobación inicial y `/estado` revisan, si la función está activa, que Rakim pueda insertar enlaces en general y que el rol exista y se pueda mencionar ahí.
 - Usa `discord.ext.tasks` (el loop atrapa sus errores: uno sin capturar lo detendría hasta el próximo reinicio). Sin intents nuevos.
+
+## Anuncios
+
+`announcements.py`, el módulo `events/announcements` y la consola `announce.py`. `/anuncio crear canal hora adjunto` abre un cuadro para el texto (hasta 2000 caracteres) y lo deja en cola; `pendientes` y `cancelar` la gestionan. La hora es de Lima: vacía es ahora, `00:00` es la próxima vez que sea esa hora, y `2026-12-31 18:00` ese momento. Al crearlo comprueba los permisos en el canal y el tamaño del adjunto.
+
+- **La cola** es la carpeta `announcements/` junto al estado: un JSON por anuncio y su adjunto al lado. Sobrevive a un reinicio. El bot la revisa cada 10 segundos.
+- **Una sola vez**: sale de la cola antes de enviarse. Si el envío falla, no se reintenta: avisa en el canal de logs con el texto.
+- **Tarde no sale**: si el bot estuvo apagado y pasó más de una hora, avisa en logs en vez de publicar.
+- **Desde la consola**, el adjunto entra por la entrada estándar (el contenedor es de solo lectura). No comprueba los permisos del canal:
+
+```bash
+docker exec -i rakim-bot python -m rakim.announce add --channel <ID> --at 00:00 --file-name video.mp4 "Texto" < video.mp4
+docker exec rakim-bot python -m rakim.announce list
+docker exec rakim-bot python -m rakim.announce cancel <código>
+```
 
 ## Recordatorio de bump
 
