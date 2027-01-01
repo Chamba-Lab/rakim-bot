@@ -1,7 +1,7 @@
 # Imagen de Rakim Bot, en dos etapas: `uv` solo se usa para instalar las dependencias y no
 # viaja a producción. Se construye con `--pull` para traer siempre el último parche de la
 # imagen base de Python.
-FROM python:3.14-slim AS build
+FROM python:3.15-slim AS build
 
 # Versión mínima con los parches de seguridad de Python del 25 oct 2026 (3.14.10). Si la
 # imagen base trae menos, la construcción falla en vez de desplegar un Python vulnerable.
@@ -21,7 +21,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
-FROM python:3.14-slim
+FROM python:3.15-slim
 
 # La misma comprobación en la imagen final: el .venv de la etapa anterior apunta a este Python.
 RUN python -c "import sys; assert sys.version_info >= (3, 14, 10), sys.version"
